@@ -11,8 +11,12 @@ build:
   tags:
     - self-managed-runner
   script:
+    - echo "Building backend image..."
     - docker build -t antiarrhythmic-backend:latest ./backend
+
+    - echo "Building frontend image..."
     - docker build -t antiarrhythmic-frontend:latest ./frontend
+
   only:
     - main
 
@@ -21,7 +25,14 @@ deploy:
   tags:
     - self-managed-runner
   script:
+    - echo "Checking environment file..."
+    - test -f .env
+
+    - echo "Deploying application..."
     - docker compose up -d --build
+
+    - echo "Checking deployment status..."
     - docker compose ps
+
   only:
     - main
