@@ -9,7 +9,7 @@ variables:
 build:
   stage: build
   tags:
-    - gitlab-runner
+    - self-managed-runner
   script:
     - docker build -t antiarrhythmic-backend:latest ./backend
     - docker build -t antiarrhythmic-frontend:latest ./frontend
@@ -19,7 +19,7 @@ build:
 deploy:
   stage: deploy
   tags:
-    - gitlab-runner
+    - self-managed-runner
   script:
     - docker compose down
     - docker compose up -d
