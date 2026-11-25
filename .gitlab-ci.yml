@@ -1,0 +1,27 @@
+
+stages:
+  - build
+  - deploy
+
+variables:
+  IMAGE_TAG: latest
+
+build:
+  stage: build
+  tags:
+    - gitlab-runner
+  script:
+    - docker build -t antiarrhythmic-backend:latest ./backend
+    - docker build -t antiarrhythmic-frontend:latest ./frontend
+  only:
+    - main
+
+deploy:
+  stage: deploy
+  tags:
+    - gitlab-runner
+  script:
+    - docker compose down
+    - docker compose up -d
+  only:
+    - main
