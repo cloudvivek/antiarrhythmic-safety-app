@@ -27,7 +27,7 @@ gitleaks_scan:
     - main
 
 # ==========================================
-# STAGE 2: TRIVY FS SCAN
+# STAGE 2: TRIVY FILESYSTEM SCAN
 # ==========================================
 trivy_scan:
   stage: trivy
@@ -39,6 +39,7 @@ trivy_scan:
     - echo "============= TRIVY REPORT ============="
     - cat trivy-report.txt
     - echo "======================================="
+    - echo "Trivy scan completed."
   artifacts:
     when: always
     paths:
@@ -57,21 +58,46 @@ owasp_dependency_scan:
   script:
     - echo "Creating OWASP report directory..."
     - mkdir -p "$CI_PROJECT_DIR/owasp-report"
+
     - |
       if [ -z "$NVD_API_KEY" ]; then
-        echo "ERROR: NVD_API_KEY is not configured in GitLab CI/CD variables."
+        echo "ERROR: NVD_API_KEY is not configured in GitLab CI/CD Variables."
         exit 1
       fi
+
     - echo "Running OWASP Dependency-Check..."
-    - docker run --rm -v "$CI_PROJECT_DIR:/repo" -v dependency-check-data:/usr/share/dependency-check/data owasp/dependency-check:latest --scan /repo/frontend --scan /repo/backend --format HTML --out /repo/owasp-report --prettyPrint --nvdApiKey "$NVD_API_KEY"
-    - echo "OWASP scan completed."
+
+    - |
+      docker run --rm \
+        -v "$CI_PROJECT_DIR:/repo" \
+        -v dependency-check-data:/usr/share/dependency-check/data \
+        owasp/dependency-check:latest \
+        --scan /repo/frontend \
+        --scan /repo/backend \
+        --format HTML \
+        --format JSON \
+        --out /repo/owasp-report \
+        --prettyPrint \
+        --log /repo/owasp-report/dependency-check.log \
+        --nvdApiKey "$NVD_API_KEY"
+
     - echo "============= OWASP REPORT FILES ============="
     - ls -lh owasp-report/
-    - echo "============================================="
+
+    - |
+      if [ -f owasp-report/dependency-check.log ]; then
+        echo "============= OWASP DEBUG LOG ============="
+        tail -n 100 owasp-report/dependency-check.log
+        echo "=========================================="
+      fi
+
+    - echo "OWASP scan completed."
+
   artifacts:
     when: always
     paths:
       - owasp-report/
     expire_in: 30 days
+
   only:
     - main
