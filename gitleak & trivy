@@ -2,14 +2,16 @@ stages:
   - gitleaks
   - trivy
   - owasp
+  - semgrep
 
 variables:
   IMAGE_TAG: latest
-  # Pin these to specific versions for reproducible builds, e.g. gitleaks/gitleaks:v8.x.x
+  # Pin these to specific versions for reproducible builds
   GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:latest
   TRIVY_IMAGE: aquasec/trivy:latest
   OWASP_IMAGE: owasp/dependency-check:latest
   NODE_IMAGE: node:20-alpine
+  SEMGREP_IMAGE: semgrep/semgrep:latest
 
 # ==========================================
 # STAGE 1: GITLEAKS SECRET SCAN
@@ -113,5 +115,48 @@ owasp_dependency_scan:
       - owasp-report/
     expire_in: 30 days
 
+  only:
+    - main
+
+# ==========================================
+# STAGE 4: SEMGREP SAST (AppSec Platform)
+# ==========================================
+semgrep_scan:
+  stage: semgrep
+  tags:
+    - self-managed-runner
+  # Requires the SEMGREP_APP_TOKEN CI/CD variable (set as masked)
+  script:
+    - echo "Starting Semgrep scan..."
+    - |
+      if [ -z "$SEMGREP_APP_TOKEN" ]; then
+        echo "ERROR: SEMGREP_APP_TOKEN is not configured."
+        exit 1
+      fi
+    # Override the image entrypoint so we can trust the repo for git
+    # (the container runs as root, but the checkout is owned by gitlab-runner)
+    # and set the SEMGREP_* variables Semgrep uses to identify the project.
+    - |
+      docker run --rm \
+        --entrypoint /bin/sh \
+        -e SEMGREP_APP_TOKEN \
+        -e GITLAB_CI=1 \
+        -e SEMGREP_REPO_NAME="$CI_PROJECT_PATH" \
+        -e SEMGREP_REPO_URL="$CI_PROJECT_URL" \
+        -e SEMGREP_BRANCH="$CI_COMMIT_REF_NAME" \
+        -e SEMGREP_COMMIT="$CI_COMMIT_SHA" \
+        -e SEMGREP_JOB_URL="$CI_JOB_URL" \
+        -v "$CI_PROJECT_DIR:/repo" \
+        -w /repo \
+        $SEMGREP_IMAGE \
+        -c "git config --global --add safe.directory /repo && semgrep ci --json-output=/repo/semgrep-report.json"
+    - echo "Semgrep scan completed."
+  artifacts:
+    when: always
+    paths:
+      - semgrep-report.json
+    expire_in: 30 days
+  # Findings shouldn't block the pipeline until you've triaged the first run
+  allow_failure: true
   only:
     - main
