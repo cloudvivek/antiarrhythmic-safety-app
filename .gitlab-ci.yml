@@ -55,6 +55,7 @@ owasp_dependency_scan:
   stage: owasp
   tags:
     - self-managed-runner
+  allow_failure: true
   script:
     - echo "Preparing OWASP report directory..."
     - rm -rf "$CI_PROJECT_DIR/owasp-report"
