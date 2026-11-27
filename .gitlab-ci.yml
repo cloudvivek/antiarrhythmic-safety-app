@@ -3,6 +3,8 @@ stages:
   - trivy
   - owasp
   - semgrep
+  - build
+  - deploy
 
 variables:
   IMAGE_TAG: latest
@@ -160,3 +162,26 @@ semgrep_scan:
   allow_failure: true
   only:
     - main
+
+# ==========================================
+# STAGE 5: BUILD DOCKER IMAGES
+# ==========================================
+build:
+  stage: build
+  tags:
+    - self-managed-runner
+  script:
+    - echo "Building backend image..."
+    - docker build -t antiarrhythmic-backend:$IMAGE_TAG -t antiarrhythmic-backend:$CI_COMMIT_SHORT_SHA ./backend
+
+    - echo "Building frontend image..."
+    - docker build -t antiarrhythmic-frontend:$IMAGE_TAG -t antiarrhythmic-frontend:$CI_COMMIT_SHORT_SHA ./frontend
+
+    - echo "Images built:"
+    - docker images | grep antiarrhythmic
+  only:
+    - main
+
+# ==========================================
+# STAGE 6: DEPLOY
+# ==========================================
