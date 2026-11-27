@@ -51,17 +51,18 @@ trivy_scan:
 # ==========================================
 # STAGE 3: OWASP DEPENDENCY-CHECK
 # ==========================================
-
 owasp_dependency_scan:
   stage: owasp
   tags:
     - self-managed-runner
   script:
+    - echo "Preparing OWASP report directory..."
+    - rm -rf "$CI_PROJECT_DIR/owasp-report"
     - mkdir -p "$CI_PROJECT_DIR/owasp-report"
 
     - |
       if [ -z "$NVD_API_KEY" ]; then
-        echo "ERROR: NVD_API_KEY is missing."
+        echo "ERROR: NVD_API_KEY is not configured."
         exit 1
       fi
 
@@ -77,21 +78,16 @@ owasp_dependency_scan:
         --format HTML \
         --out /repo/owasp-report \
         --nvdApiKey "$NVD_API_KEY" \
-        --log /repo/owasp-report/dependency-check.log \
-        --verbose
+        --log /repo/owasp-report/dependency-check.log
 
-    - echo "OWASP scan execution completed."
+    - echo "============= OWASP REPORT FILES ============="
+    - ls -lah owasp-report/
+    - echo "============================================="
 
     - |
       if [ -f owasp-report/dependency-check.log ]; then
-        echo "============= OWASP LOG ============="
-        cat owasp-report/dependency-check.log
-        echo "===================================="
+        echo "OWASP diagnostic log generated."
       fi
-
-    - echo "============= REPORT DIRECTORY ============="
-    - ls -lah owasp-report/
-    - echo "=========================================="
 
   artifacts:
     when: always
