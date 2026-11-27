@@ -6,6 +6,7 @@ stages:
   - build
   - sign
   - deploy
+  - cleanup
 
 variables:
   TRIVY_IMAGE: aquasec/trivy:latest
@@ -13,7 +14,6 @@ variables:
   OWASP_IMAGE: owasp/dependency-check:latest
   NODE_IMAGE: node:20-alpine
   SEMGREP_IMAGE: semgrep/semgrep:latest
-  # Older cosign v2 release that honours --allow-insecure-registry for signing
   COSIGN_IMAGE: gcr.io/projectsigstore/cosign:v2.2.4
   # Nexus Docker registry (HTTP, port 8082)
   REGISTRY: 13.233.118.104:8082
@@ -229,8 +229,13 @@ sign_images:
         exit 1
       fi
 
+    # Cosign talks to the registry over plain HTTP only via localhost
+    - LOCAL_REG="localhost:8082"
+    - BACKEND_LOCAL="${BACKEND_DIGEST/$REGISTRY/$LOCAL_REG}"
+    - FRONTEND_LOCAL="${FRONTEND_DIGEST/$REGISTRY/$LOCAL_REG}"
+    - echo "Signing against $BACKEND_LOCAL"
+
     # Copy the key into a private temp dir. Works whether GitLab gave a file path or the key text.
-    # The trap removes the key when the job exits, even on failure.
     - |
       KEY_DIR="$(mktemp -d)"
       trap 'rm -rf "$KEY_DIR"' EXIT
@@ -241,8 +246,7 @@ sign_images:
       fi
       chmod 600 "$KEY_DIR/cosign.key"
 
-    # Cosign reads registry credentials from the Docker config, so log in first
-    - echo "$NEXUS_PASSWORD" | docker login $REGISTRY -u "$NEXUS_USERNAME" --password-stdin
+    - echo "$NEXUS_PASSWORD" | docker login $LOCAL_REG -u "$NEXUS_USERNAME" --password-stdin
 
     - echo "Signing backend image by digest..."
     - |
@@ -255,7 +259,7 @@ sign_images:
         -v "$KEY_DIR/cosign.key:/cosign.key:ro" \
         $COSIGN_IMAGE \
         sign --yes --key /cosign.key --tlog-upload=false --allow-insecure-registry \
-        "$BACKEND_DIGEST"
+        "$BACKEND_LOCAL"
 
     - echo "Signing frontend image by digest..."
     - |
@@ -268,7 +272,7 @@ sign_images:
         -v "$KEY_DIR/cosign.key:/cosign.key:ro" \
         $COSIGN_IMAGE \
         sign --yes --key /cosign.key --tlog-upload=false --allow-insecure-registry \
-        "$FRONTEND_DIGEST"
+        "$FRONTEND_LOCAL"
 
     - echo "Verifying backend signature..."
     - |
@@ -280,7 +284,7 @@ sign_images:
         -v "$CI_PROJECT_DIR/cosign.pub:/cosign.pub:ro" \
         $COSIGN_IMAGE \
         verify --key /cosign.pub --insecure-ignore-tlog=true --allow-insecure-registry \
-        "$BACKEND_DIGEST"
+        "$BACKEND_LOCAL"
 
     - echo "Verifying frontend signature..."
     - |
@@ -292,7 +296,7 @@ sign_images:
         -v "$CI_PROJECT_DIR/cosign.pub:/cosign.pub:ro" \
         $COSIGN_IMAGE \
         verify --key /cosign.pub --insecure-ignore-tlog=true --allow-insecure-registry \
-        "$FRONTEND_DIGEST"
+        "$FRONTEND_LOCAL"
 
     - echo "All images signed and verified."
   only:
@@ -309,7 +313,11 @@ deploy:
     - build
     - sign_images
   script:
-    - echo "Logging in to Nexus..."
+    - LOCAL_REG="localhost:8082"
+    - BACKEND_LOCAL="${BACKEND_DIGEST/$REGISTRY/$LOCAL_REG}"
+    - FRONTEND_LOCAL="${FRONTEND_DIGEST/$REGISTRY/$LOCAL_REG}"
+
+    - echo "$NEXUS_PASSWORD" | docker login $LOCAL_REG -u "$NEXUS_USERNAME" --password-stdin
     - echo "$NEXUS_PASSWORD" | docker login $REGISTRY -u "$NEXUS_USERNAME" --password-stdin
 
     - echo "Re-verifying signatures before deploy..."
@@ -322,7 +330,7 @@ deploy:
         -v "$CI_PROJECT_DIR/cosign.pub:/cosign.pub:ro" \
         $COSIGN_IMAGE \
         verify --key /cosign.pub --insecure-ignore-tlog=true --allow-insecure-registry \
-        "$BACKEND_DIGEST"
+        "$BACKEND_LOCAL"
     - |
       docker run --rm \
         --network host \
@@ -332,12 +340,31 @@ deploy:
         -v "$CI_PROJECT_DIR/cosign.pub:/cosign.pub:ro" \
         $COSIGN_IMAGE \
         verify --key /cosign.pub --insecure-ignore-tlog=true --allow-insecure-registry \
-        "$FRONTEND_DIGEST"
+        "$FRONTEND_LOCAL"
 
     - echo "Deploying application..."
     - export BACKEND_IMAGE="$BACKEND_DIGEST"
     - export FRONTEND_IMAGE="$FRONTEND_DIGEST"
     - docker compose up -d --no-build
     - docker compose ps
+  only:
+    - main
+
+# ==========================================
+# STAGE 8: CLEANUP (remove local images from runner)
+# ==========================================
+cleanup_images:
+  stage: cleanup
+  tags:
+    - self-managed-runner
+  script:
+    - echo "Removing locally built images for commit $CI_COMMIT_SHORT_SHA..."
+    # Images used by running containers are refused by docker rmi (no -f), so the app keeps running.
+    - docker rmi "$REGISTRY/antiarrhythmic-backend:$CI_COMMIT_SHORT_SHA" || echo "Backend image not removed (may be in use)."
+    - docker rmi "$REGISTRY/antiarrhythmic-frontend:$CI_COMMIT_SHORT_SHA" || echo "Frontend image not removed (may be in use)."
+    # Remove only dangling layers left by the build, not every unused image on the server
+    - docker image prune -f
+    - echo "Cleanup completed."
+  when: always
   only:
     - main
