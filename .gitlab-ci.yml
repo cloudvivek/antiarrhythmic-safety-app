@@ -13,7 +13,7 @@ variables:
   OWASP_IMAGE: owasp/dependency-check:latest
   NODE_IMAGE: node:20-alpine
   SEMGREP_IMAGE: semgrep/semgrep:latest
-  COSIGN_IMAGE: gcr.io/projectsigstore/cosign:latest
+  COSIGN_IMAGE: gcr.io/projectsigstore/cosign:v2.4.1
   # Nexus Docker registry (HTTP, port 8082)
   REGISTRY: 13.233.118.104:8082
 
