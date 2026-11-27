@@ -198,7 +198,7 @@ sign_images:
     - self-managed-runner
   # Required CI/CD variables:
   #   COSIGN_PRIVATE_KEY : File type, contents of cosign.key (protected)
-  #   COSIGN_PASSWORD    : Masked, password used when generating the key
+  #   COSIGN_PASSWORD    : Password used when generating the key (protected, masked if possible)
   #   NEXUS_USERNAME / NEXUS_PASSWORD : Nexus CI user
   #   cosign.pub         : Committed to the repo root
   script:
@@ -208,6 +208,23 @@ sign_images:
         echo "ERROR: COSIGN_PRIVATE_KEY and COSIGN_PASSWORD must be set."
         exit 1
       fi
+    - |
+      if [ ! -f "$CI_PROJECT_DIR/cosign.pub" ]; then
+        echo "ERROR: cosign.pub is missing from the repo root."
+        exit 1
+      fi
+
+    # Copy the key into a private temp dir. Works whether GitLab gave a file path or the key text.
+    # The trap removes the key when the job exits, even on failure.
+    - |
+      KEY_DIR="$(mktemp -d)"
+      trap 'rm -rf "$KEY_DIR"' EXIT
+      if [ -f "$COSIGN_PRIVATE_KEY" ]; then
+        cp "$COSIGN_PRIVATE_KEY" "$KEY_DIR/cosign.key"
+      else
+        printf '%s\n' "$COSIGN_PRIVATE_KEY" > "$KEY_DIR/cosign.key"
+      fi
+      chmod 600 "$KEY_DIR/cosign.key"
 
     # Cosign reads registry credentials from the Docker config, so log in first
     - echo "$NEXUS_PASSWORD" | docker login $REGISTRY -u "$NEXUS_USERNAME" --password-stdin
@@ -216,10 +233,11 @@ sign_images:
     - |
       docker run --rm \
         --network host \
+        --user 0:0 \
         -e COSIGN_PASSWORD \
         -e DOCKER_CONFIG=/root/.docker \
         -v "$HOME/.docker:/root/.docker:ro" \
-        -v "$COSIGN_PRIVATE_KEY:/cosign.key:ro" \
+        -v "$KEY_DIR/cosign.key:/cosign.key:ro" \
         $COSIGN_IMAGE \
         sign --yes --key /cosign.key --tlog-upload=false --allow-insecure-registry \
         $REGISTRY/antiarrhythmic-backend:$CI_COMMIT_SHORT_SHA
@@ -228,10 +246,11 @@ sign_images:
     - |
       docker run --rm \
         --network host \
+        --user 0:0 \
         -e COSIGN_PASSWORD \
         -e DOCKER_CONFIG=/root/.docker \
         -v "$HOME/.docker:/root/.docker:ro" \
-        -v "$COSIGN_PRIVATE_KEY:/cosign.key:ro" \
+        -v "$KEY_DIR/cosign.key:/cosign.key:ro" \
         $COSIGN_IMAGE \
         sign --yes --key /cosign.key --tlog-upload=false --allow-insecure-registry \
         $REGISTRY/antiarrhythmic-frontend:$CI_COMMIT_SHORT_SHA
@@ -240,6 +259,7 @@ sign_images:
     - |
       docker run --rm \
         --network host \
+        --user 0:0 \
         -e DOCKER_CONFIG=/root/.docker \
         -v "$HOME/.docker:/root/.docker:ro" \
         -v "$CI_PROJECT_DIR/cosign.pub:/cosign.pub:ro" \
@@ -251,6 +271,7 @@ sign_images:
     - |
       docker run --rm \
         --network host \
+        --user 0:0 \
         -e DOCKER_CONFIG=/root/.docker \
         -v "$HOME/.docker:/root/.docker:ro" \
         -v "$CI_PROJECT_DIR/cosign.pub:/cosign.pub:ro" \
@@ -277,6 +298,7 @@ deploy:
     - |
       docker run --rm \
         --network host \
+        --user 0:0 \
         -e DOCKER_CONFIG=/root/.docker \
         -v "$HOME/.docker:/root/.docker:ro" \
         -v "$CI_PROJECT_DIR/cosign.pub:/cosign.pub:ro" \
@@ -286,6 +308,7 @@ deploy:
     - |
       docker run --rm \
         --network host \
+        --user 0:0 \
         -e DOCKER_CONFIG=/root/.docker \
         -v "$HOME/.docker:/root/.docker:ro" \
         -v "$CI_PROJECT_DIR/cosign.pub:/cosign.pub:ro" \
