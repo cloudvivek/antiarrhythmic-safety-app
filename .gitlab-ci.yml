@@ -133,25 +133,23 @@ semgrep_scan:
         echo "ERROR: SEMGREP_APP_TOKEN is not configured."
         exit 1
       fi
-    # semgrep ci pulls rules from your AppSec Platform policy and uploads findings.
-    # GitLab CI variables are passed through so findings link back to this pipeline.
+    # Override the image entrypoint so we can trust the repo for git
+    # (the container runs as root, but the checkout is owned by gitlab-runner)
+    # and set the SEMGREP_* variables Semgrep uses to identify the project.
     - |
       docker run --rm \
+        --entrypoint /bin/sh \
         -e SEMGREP_APP_TOKEN \
         -e GITLAB_CI=1 \
-        -e CI_PROJECT_PATH \
-        -e CI_PROJECT_URL \
-        -e CI_COMMIT_SHA \
-        -e CI_COMMIT_REF_NAME \
-        -e CI_PIPELINE_ID \
-        -e CI_PIPELINE_URL \
-        -e CI_JOB_URL \
-        -e CI_JOB_ID \
-        -e CI_PROJECT_DIR=/repo \
+        -e SEMGREP_REPO_NAME="$CI_PROJECT_PATH" \
+        -e SEMGREP_REPO_URL="$CI_PROJECT_URL" \
+        -e SEMGREP_BRANCH="$CI_COMMIT_REF_NAME" \
+        -e SEMGREP_COMMIT="$CI_COMMIT_SHA" \
+        -e SEMGREP_JOB_URL="$CI_JOB_URL" \
         -v "$CI_PROJECT_DIR:/repo" \
         -w /repo \
         $SEMGREP_IMAGE \
-        semgrep ci --json-output=/repo/semgrep-report.json
+        -c "git config --global --add safe.directory /repo && semgrep ci --json-output=/repo/semgrep-report.json"
     - echo "Semgrep scan completed."
   artifacts:
     when: always
