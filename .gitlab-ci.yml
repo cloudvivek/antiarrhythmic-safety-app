@@ -38,3 +38,23 @@ trivy_scan:
     expire_in: 30 days
   only:
     - main
+
+owasp_dependency_scan:
+  stage: security
+  tags:
+    - self-managed-runner
+  script:
+    - echo "Running OWASP Dependency-Check..."
+    - docker run --rm -v "$CI_PROJECT_DIR:/repo" -v dependency-check-data:/usr/share/dependency-check/data owasp/dependency-check:latest --scan /repo --format HTML --format CSV --out /repo/owasp-report --prettyPrint
+    - echo "============= OWASP CSV REPORT ============="
+    - cat owasp-report/dependency-check-report.csv
+    - echo "==========================================="
+    - echo "OWASP HTML report generated."
+    - ls -lh owasp-report/
+  artifacts:
+    when: always
+    paths:
+      - owasp-report/
+    expire_in: 30 days
+  only:
+    - main
