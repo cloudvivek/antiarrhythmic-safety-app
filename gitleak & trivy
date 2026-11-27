@@ -1,0 +1,40 @@
+
+stages:
+  - security
+
+variables:
+  GIT_DEPTH: "0"
+
+gitleaks_scan:
+  stage: security
+  tags:
+    - self-managed-runner
+  script:
+    - echo "Running Gitleaks secret scan..."
+    - docker run --rm -v "$CI_PROJECT_DIR:/repo" ghcr.io/gitleaks/gitleaks:latest detect --source=/repo --report-format=json --report-path=/repo/gitleaks-report.json --exit-code=0
+    - echo "Gitleaks scan completed."
+  artifacts:
+    when: always
+    paths:
+      - gitleaks-report.json
+    expire_in: 30 days
+  only:
+    - main
+
+trivy_scan:
+  stage: security
+  tags:
+    - self-managed-runner
+  script:
+    - echo "Running Trivy filesystem scan..."
+    - docker run --rm -v "$CI_PROJECT_DIR:/repo" -v trivy-cache:/root/.cache/ aquasec/trivy:latest fs --scanners vuln,misconfig --format table --output /repo/trivy-report.txt --exit-code 0 /repo
+    - echo "================ TRIVY SCAN REPORT ================"
+    - cat trivy-report.txt
+    - echo "=================================================="
+  artifacts:
+    when: always
+    paths:
+      - trivy-report.txt
+    expire_in: 30 days
+  only:
+    - main
