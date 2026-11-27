@@ -1,38 +1,52 @@
 
 stages:
-  - build
-  - deploy
+  - security
 
 variables:
-  IMAGE_TAG: latest
+  GIT_DEPTH: "0"
 
-build:
-  stage: build
+gitleaks_scan:
+  stage: security
   tags:
     - self-managed-runner
   script:
-    - echo "Building backend image..."
-    - docker build -t antiarrhythmic-backend:latest ./backend
-
-    - echo "Building frontend image..."
-    - docker build -t antiarrhythmic-frontend:latest ./frontend
-
+    - echo "Running Gitleaks secret scan..."
+    - docker run --rm
+      -v "$CI_PROJECT_DIR:/repo"
+      gitleaks/gitleaks:latest
+      detect
+      --source /repo
+      --report-format json
+      --report-path /repo/gitleaks-report.json
+      --exit-code 0
+  artifacts:
+    when: always
+    paths:
+      - gitleaks-report.json
+    expire_in: 30 days
   only:
     - main
 
-deploy:
-  stage: deploy
+trivy_scan:
+  stage: security
   tags:
     - self-managed-runner
   script:
-    - echo "Checking environment file..."
-    - test -f .env
-
-    - echo "Deploying application..."
-    - docker compose up -d --build
-
-    - echo "Checking deployment status..."
-    - docker compose ps
-
+    - echo "Running Trivy filesystem scan..."
+    - docker run --rm
+      -v "$CI_PROJECT_DIR:/repo"
+      -v trivy-cache:/root/.cache/
+      aquasec/trivy:latest
+      fs
+      --scanners vuln,misconfig
+      --format json
+      --output /repo/trivy-report.json
+      --exit-code 0
+      /repo
+  artifacts:
+    when: always
+    paths:
+      - trivy-report.json
+    expire_in: 30 days
   only:
     - main
