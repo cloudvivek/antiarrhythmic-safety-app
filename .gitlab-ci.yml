@@ -1,4 +1,3 @@
-
 stages:
   - gitleaks
   - trivy
@@ -6,6 +5,11 @@ stages:
 
 variables:
   IMAGE_TAG: latest
+  # Pin these to specific versions for reproducible builds, e.g. gitleaks/gitleaks:v8.x.x
+  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:latest
+  TRIVY_IMAGE: aquasec/trivy:latest
+  OWASP_IMAGE: owasp/dependency-check:latest
+  NODE_IMAGE: node:20-alpine
 
 # ==========================================
 # STAGE 1: GITLEAKS SECRET SCAN
@@ -16,7 +20,7 @@ gitleaks_scan:
     - self-managed-runner
   script:
     - echo "Starting Gitleaks Secret Scan..."
-    - docker run --rm -v "$CI_PROJECT_DIR:/repo" ghcr.io/gitleaks/gitleaks:latest detect --source=/repo --report-format=json --report-path=/repo/gitleaks-report.json --exit-code=0
+    - docker run --rm -v "$CI_PROJECT_DIR:/repo" $GITLEAKS_IMAGE detect --source=/repo --report-format=json --report-path=/repo/gitleaks-report.json --exit-code=0
     - echo "Gitleaks scan completed."
   artifacts:
     when: always
@@ -35,7 +39,7 @@ trivy_scan:
     - self-managed-runner
   script:
     - echo "Starting Trivy Filesystem Scan..."
-    - docker run --rm -v "$CI_PROJECT_DIR:/repo" -v trivy-cache:/root/.cache/ aquasec/trivy:latest fs --scanners vuln,misconfig --format table --output /repo/trivy-report.txt --exit-code 0 /repo
+    - docker run --rm -v "$CI_PROJECT_DIR:/repo" -v trivy-cache:/root/.cache/ $TRIVY_IMAGE fs --scanners vuln,misconfig --format table --output /repo/trivy-report.txt --exit-code 0 /repo
     - echo "============= TRIVY REPORT ============="
     - cat trivy-report.txt
     - echo "======================================="
@@ -60,11 +64,24 @@ owasp_dependency_scan:
     - echo "Preparing OWASP report directory..."
     - rm -rf "$CI_PROJECT_DIR/owasp-report"
     - mkdir -p "$CI_PROJECT_DIR/owasp-report"
+    # Allow the OWASP container (non-root user) to write the report
+    - chmod 777 "$CI_PROJECT_DIR/owasp-report"
 
     - |
       if [ -z "$NVD_API_KEY" ]; then
         echo "ERROR: NVD_API_KEY is not configured."
         exit 1
+      fi
+
+    # Generate a lock file if one isn't committed, so transitive deps are scanned
+    - |
+      if [ ! -f "$CI_PROJECT_DIR/frontend/package-lock.json" ]; then
+        echo "No package-lock.json found, generating one for analysis..."
+        docker run --rm \
+          -v "$CI_PROJECT_DIR:/repo" \
+          -w /repo/frontend \
+          $NODE_IMAGE \
+          npm install --package-lock-only --ignore-scripts
       fi
 
     - echo "Starting OWASP Dependency-Check..."
@@ -73,7 +90,7 @@ owasp_dependency_scan:
       docker run --rm \
         -v "$CI_PROJECT_DIR:/repo" \
         -v dependency-check-data:/usr/share/dependency-check/data \
-        owasp/dependency-check:latest \
+        $OWASP_IMAGE \
         --scan /repo/frontend \
         --scan /repo/backend \
         --format HTML \
