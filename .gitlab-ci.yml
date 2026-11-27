@@ -44,6 +44,8 @@ owasp_dependency_scan:
   tags:
     - self-managed-runner
   script:
+    - echo "Creating OWASP report directory..."
+    - mkdir -p "$CI_PROJECT_DIR/owasp-report"
     - echo "Running OWASP Dependency-Check..."
     - docker run --rm -v "$CI_PROJECT_DIR:/repo" -v dependency-check-data:/usr/share/dependency-check/data owasp/dependency-check:latest --scan /repo --format HTML --format CSV --out /repo/owasp-report --prettyPrint
     - echo "============= OWASP CSV REPORT ============="
