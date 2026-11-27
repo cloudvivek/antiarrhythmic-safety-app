@@ -188,8 +188,8 @@ build:
     # Record the immutable digest of each pushed image (name@sha256:...)
     - BACKEND_DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' $REGISTRY/antiarrhythmic-backend:$CI_COMMIT_SHORT_SHA)
     - FRONTEND_DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' $REGISTRY/antiarrhythmic-frontend:$CI_COMMIT_SHORT_SHA)
-    - echo "Backend digest:  $BACKEND_DIGEST"
-    - echo "Frontend digest: $FRONTEND_DIGEST"
+    - echo "Backend digest=$BACKEND_DIGEST"
+    - echo "Frontend digest=$FRONTEND_DIGEST"
     - printf 'BACKEND_DIGEST=%s\nFRONTEND_DIGEST=%s\n' "$BACKEND_DIGEST" "$FRONTEND_DIGEST" > image-digests.env
   artifacts:
     reports:
