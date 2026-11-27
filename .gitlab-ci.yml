@@ -4,16 +4,18 @@ stages:
   - owasp
   - semgrep
   - build
+  - sign
   - deploy
 
 variables:
-  IMAGE_TAG: latest
-  # Pin these to specific versions for reproducible builds
-  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:latest
   TRIVY_IMAGE: aquasec/trivy:latest
+  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:latest
   OWASP_IMAGE: owasp/dependency-check:latest
   NODE_IMAGE: node:20-alpine
   SEMGREP_IMAGE: semgrep/semgrep:latest
+  COSIGN_IMAGE: gcr.io/projectsigstore/cosign:latest
+  # Nexus Docker registry (HTTP, port 8082)
+  REGISTRY: 13.233.118.104:8082
 
 # ==========================================
 # STAGE 1: GITLEAKS SECRET SCAN
@@ -164,24 +166,137 @@ semgrep_scan:
     - main
 
 # ==========================================
-# STAGE 5: BUILD DOCKER IMAGES
+# STAGE 5: BUILD AND PUSH TO NEXUS
 # ==========================================
 build:
   stage: build
   tags:
     - self-managed-runner
   script:
+    - echo "Logging in to Nexus..."
+    - echo "$NEXUS_PASSWORD" | docker login $REGISTRY -u "$NEXUS_USERNAME" --password-stdin
+
     - echo "Building backend image..."
-    - docker build -t antiarrhythmic-backend:$IMAGE_TAG -t antiarrhythmic-backend:$CI_COMMIT_SHORT_SHA ./backend
+    - docker build -t $REGISTRY/antiarrhythmic-backend:$CI_COMMIT_SHORT_SHA ./backend
+    - docker push $REGISTRY/antiarrhythmic-backend:$CI_COMMIT_SHORT_SHA
 
     - echo "Building frontend image..."
-    - docker build -t antiarrhythmic-frontend:$IMAGE_TAG -t antiarrhythmic-frontend:$CI_COMMIT_SHORT_SHA ./frontend
+    - docker build -t $REGISTRY/antiarrhythmic-frontend:$CI_COMMIT_SHORT_SHA ./frontend
+    - docker push $REGISTRY/antiarrhythmic-frontend:$CI_COMMIT_SHORT_SHA
 
-    - echo "Images built:"
+    - echo "Images pushed to Nexus:"
     - docker images | grep antiarrhythmic
   only:
     - main
 
 # ==========================================
-# STAGE 6: DEPLOY
+# STAGE 6: SIGN AND VERIFY IMAGES (cosign)
 # ==========================================
+sign_images:
+  stage: sign
+  tags:
+    - self-managed-runner
+  # Required CI/CD variables:
+  #   COSIGN_PRIVATE_KEY : File type, contents of cosign.key (protected)
+  #   COSIGN_PASSWORD    : Masked, password used when generating the key
+  #   NEXUS_USERNAME / NEXUS_PASSWORD : Nexus CI user
+  #   cosign.pub         : Committed to the repo root
+  script:
+    - echo "Checking cosign key configuration..."
+    - |
+      if [ -z "$COSIGN_PRIVATE_KEY" ] || [ -z "$COSIGN_PASSWORD" ]; then
+        echo "ERROR: COSIGN_PRIVATE_KEY and COSIGN_PASSWORD must be set."
+        exit 1
+      fi
+
+    # Cosign reads registry credentials from the Docker config, so log in first
+    - echo "$NEXUS_PASSWORD" | docker login $REGISTRY -u "$NEXUS_USERNAME" --password-stdin
+
+    - echo "Signing backend image..."
+    - |
+      docker run --rm \
+        --network host \
+        -e COSIGN_PASSWORD \
+        -e DOCKER_CONFIG=/root/.docker \
+        -v "$HOME/.docker:/root/.docker:ro" \
+        -v "$COSIGN_PRIVATE_KEY:/cosign.key:ro" \
+        $COSIGN_IMAGE \
+        sign --yes --key /cosign.key --tlog-upload=false --allow-insecure-registry \
+        $REGISTRY/antiarrhythmic-backend:$CI_COMMIT_SHORT_SHA
+
+    - echo "Signing frontend image..."
+    - |
+      docker run --rm \
+        --network host \
+        -e COSIGN_PASSWORD \
+        -e DOCKER_CONFIG=/root/.docker \
+        -v "$HOME/.docker:/root/.docker:ro" \
+        -v "$COSIGN_PRIVATE_KEY:/cosign.key:ro" \
+        $COSIGN_IMAGE \
+        sign --yes --key /cosign.key --tlog-upload=false --allow-insecure-registry \
+        $REGISTRY/antiarrhythmic-frontend:$CI_COMMIT_SHORT_SHA
+
+    - echo "Verifying backend signature..."
+    - |
+      docker run --rm \
+        --network host \
+        -e DOCKER_CONFIG=/root/.docker \
+        -v "$HOME/.docker:/root/.docker:ro" \
+        -v "$CI_PROJECT_DIR/cosign.pub:/cosign.pub:ro" \
+        $COSIGN_IMAGE \
+        verify --key /cosign.pub --insecure-ignore-tlog=true --allow-insecure-registry \
+        $REGISTRY/antiarrhythmic-backend:$CI_COMMIT_SHORT_SHA
+
+    - echo "Verifying frontend signature..."
+    - |
+      docker run --rm \
+        --network host \
+        -e DOCKER_CONFIG=/root/.docker \
+        -v "$HOME/.docker:/root/.docker:ro" \
+        -v "$CI_PROJECT_DIR/cosign.pub:/cosign.pub:ro" \
+        $COSIGN_IMAGE \
+        verify --key /cosign.pub --insecure-ignore-tlog=true --allow-insecure-registry \
+        $REGISTRY/antiarrhythmic-frontend:$CI_COMMIT_SHORT_SHA
+
+    - echo "All images signed and verified."
+  only:
+    - main
+
+# ==========================================
+# STAGE 7: DEPLOY (verified images only)
+# ==========================================
+deploy:
+  stage: deploy
+  tags:
+    - self-managed-runner
+  script:
+    - echo "Logging in to Nexus..."
+    - echo "$NEXUS_PASSWORD" | docker login $REGISTRY -u "$NEXUS_USERNAME" --password-stdin
+
+    - echo "Verifying signatures before deploy..."
+    - |
+      docker run --rm \
+        --network host \
+        -e DOCKER_CONFIG=/root/.docker \
+        -v "$HOME/.docker:/root/.docker:ro" \
+        -v "$CI_PROJECT_DIR/cosign.pub:/cosign.pub:ro" \
+        $COSIGN_IMAGE \
+        verify --key /cosign.pub --insecure-ignore-tlog=true --allow-insecure-registry \
+        $REGISTRY/antiarrhythmic-backend:$CI_COMMIT_SHORT_SHA
+    - |
+      docker run --rm \
+        --network host \
+        -e DOCKER_CONFIG=/root/.docker \
+        -v "$HOME/.docker:/root/.docker:ro" \
+        -v "$CI_PROJECT_DIR/cosign.pub:/cosign.pub:ro" \
+        $COSIGN_IMAGE \
+        verify --key /cosign.pub --insecure-ignore-tlog=true --allow-insecure-registry \
+        $REGISTRY/antiarrhythmic-frontend:$CI_COMMIT_SHORT_SHA
+
+    - echo "Deploying application..."
+    - export BACKEND_IMAGE=$REGISTRY/antiarrhythmic-backend:$CI_COMMIT_SHORT_SHA
+    - export FRONTEND_IMAGE=$REGISTRY/antiarrhythmic-frontend:$CI_COMMIT_SHORT_SHA
+    - docker compose up -d --no-build
+    - docker compose ps
+  only:
+    - main
