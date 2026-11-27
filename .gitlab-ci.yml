@@ -1,16 +1,21 @@
 
 stages:
-  - security
+  - gitleaks
+  - trivy
+  - owasp
 
 variables:
-  GIT_DEPTH: "0"
+  IMAGE_TAG: latest
 
+# ==========================================
+# STAGE 1: GITLEAKS SECRET SCAN
+# ==========================================
 gitleaks_scan:
-  stage: security
+  stage: gitleaks
   tags:
     - self-managed-runner
   script:
-    - echo "Running Gitleaks secret scan..."
+    - echo "Starting Gitleaks Secret Scan..."
     - docker run --rm -v "$CI_PROJECT_DIR:/repo" ghcr.io/gitleaks/gitleaks:latest detect --source=/repo --report-format=json --report-path=/repo/gitleaks-report.json --exit-code=0
     - echo "Gitleaks scan completed."
   artifacts:
@@ -21,16 +26,19 @@ gitleaks_scan:
   only:
     - main
 
+# ==========================================
+# STAGE 2: TRIVY FS SCAN
+# ==========================================
 trivy_scan:
-  stage: security
+  stage: trivy
   tags:
     - self-managed-runner
   script:
-    - echo "Running Trivy filesystem scan..."
+    - echo "Starting Trivy Filesystem Scan..."
     - docker run --rm -v "$CI_PROJECT_DIR:/repo" -v trivy-cache:/root/.cache/ aquasec/trivy:latest fs --scanners vuln,misconfig --format table --output /repo/trivy-report.txt --exit-code 0 /repo
-    - echo "================ TRIVY SCAN REPORT ================"
+    - echo "============= TRIVY REPORT ============="
     - cat trivy-report.txt
-    - echo "=================================================="
+    - echo "======================================="
   artifacts:
     when: always
     paths:
@@ -39,8 +47,11 @@ trivy_scan:
   only:
     - main
 
+# ==========================================
+# STAGE 3: OWASP DEPENDENCY-CHECK
+# ==========================================
 owasp_dependency_scan:
-  stage: security
+  stage: owasp
   tags:
     - self-managed-runner
   script:
@@ -52,12 +63,11 @@ owasp_dependency_scan:
         exit 1
       fi
     - echo "Running OWASP Dependency-Check..."
-    - docker run --rm -v "$CI_PROJECT_DIR:/repo" -v dependency-check-data:/usr/share/dependency-check/data owasp/dependency-check:latest --scan /repo --format HTML --format CSV --out /repo/owasp-report --prettyPrint --nvdApiKey "$NVD_API_KEY"
-    - echo "============= OWASP CSV REPORT ============="
-    - cat owasp-report/dependency-check-report.csv
-    - echo "==========================================="
-    - echo "OWASP HTML report generated."
+    - docker run --rm -v "$CI_PROJECT_DIR:/repo" -v dependency-check-data:/usr/share/dependency-check/data owasp/dependency-check:latest --scan /repo/frontend --scan /repo/backend --format HTML --out /repo/owasp-report --prettyPrint --nvdApiKey "$NVD_API_KEY"
+    - echo "OWASP scan completed."
+    - echo "============= OWASP REPORT FILES ============="
     - ls -lh owasp-report/
+    - echo "============================================="
   artifacts:
     when: always
     paths:
