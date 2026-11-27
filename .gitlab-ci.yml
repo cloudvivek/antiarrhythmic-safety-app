@@ -46,8 +46,13 @@ owasp_dependency_scan:
   script:
     - echo "Creating OWASP report directory..."
     - mkdir -p "$CI_PROJECT_DIR/owasp-report"
+    - |
+      if [ -z "$NVD_API_KEY" ]; then
+        echo "ERROR: NVD_API_KEY is not configured in GitLab CI/CD variables."
+        exit 1
+      fi
     - echo "Running OWASP Dependency-Check..."
-    - docker run --rm -v "$CI_PROJECT_DIR:/repo" -v dependency-check-data:/usr/share/dependency-check/data owasp/dependency-check:latest --scan /repo --format HTML --format CSV --out /repo/owasp-report --prettyPrint
+    - docker run --rm -v "$CI_PROJECT_DIR:/repo" -v dependency-check-data:/usr/share/dependency-check/data owasp/dependency-check:latest --scan /repo --format HTML --format CSV --out /repo/owasp-report --prettyPrint --nvdApiKey "$NVD_API_KEY"
     - echo "============= OWASP CSV REPORT ============="
     - cat owasp-report/dependency-check-report.csv
     - echo "==========================================="
