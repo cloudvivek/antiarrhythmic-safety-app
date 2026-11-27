@@ -13,7 +13,8 @@ variables:
   OWASP_IMAGE: owasp/dependency-check:latest
   NODE_IMAGE: node:20-alpine
   SEMGREP_IMAGE: semgrep/semgrep:latest
-  COSIGN_IMAGE: gcr.io/projectsigstore/cosign:v2.4.1
+  # Older cosign v2 release that honours --allow-insecure-registry for signing
+  COSIGN_IMAGE: gcr.io/projectsigstore/cosign:v2.2.4
   # Nexus Docker registry (HTTP, port 8082)
   REGISTRY: 13.233.118.104:8082
 
@@ -166,7 +167,7 @@ semgrep_scan:
     - main
 
 # ==========================================
-# STAGE 5: BUILD AND PUSH TO NEXUS
+# STAGE 5: BUILD, PUSH TO NEXUS, RECORD DIGESTS
 # ==========================================
 build:
   stage: build
@@ -184,8 +185,15 @@ build:
     - docker build -t $REGISTRY/antiarrhythmic-frontend:$CI_COMMIT_SHORT_SHA ./frontend
     - docker push $REGISTRY/antiarrhythmic-frontend:$CI_COMMIT_SHORT_SHA
 
-    - echo "Images pushed to Nexus:"
-    - docker images | grep antiarrhythmic
+    # Record the immutable digest of each pushed image (name@sha256:...)
+    - BACKEND_DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' $REGISTRY/antiarrhythmic-backend:$CI_COMMIT_SHORT_SHA)
+    - FRONTEND_DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' $REGISTRY/antiarrhythmic-frontend:$CI_COMMIT_SHORT_SHA)
+    - echo "Backend digest:  $BACKEND_DIGEST"
+    - echo "Frontend digest: $FRONTEND_DIGEST"
+    - printf 'BACKEND_DIGEST=%s\nFRONTEND_DIGEST=%s\n' "$BACKEND_DIGEST" "$FRONTEND_DIGEST" > image-digests.env
+  artifacts:
+    reports:
+      dotenv: image-digests.env
   only:
     - main
 
@@ -196,6 +204,8 @@ sign_images:
   stage: sign
   tags:
     - self-managed-runner
+  needs:
+    - build
   # Required CI/CD variables:
   #   COSIGN_PRIVATE_KEY : File type, contents of cosign.key (protected)
   #   COSIGN_PASSWORD    : Password used when generating the key (protected, masked if possible)
@@ -211,6 +221,11 @@ sign_images:
     - |
       if [ ! -f "$CI_PROJECT_DIR/cosign.pub" ]; then
         echo "ERROR: cosign.pub is missing from the repo root."
+        exit 1
+      fi
+    - |
+      if [ -z "$BACKEND_DIGEST" ] || [ -z "$FRONTEND_DIGEST" ]; then
+        echo "ERROR: image digests were not passed from the build job."
         exit 1
       fi
 
@@ -229,7 +244,7 @@ sign_images:
     # Cosign reads registry credentials from the Docker config, so log in first
     - echo "$NEXUS_PASSWORD" | docker login $REGISTRY -u "$NEXUS_USERNAME" --password-stdin
 
-    - echo "Signing backend image..."
+    - echo "Signing backend image by digest..."
     - |
       docker run --rm \
         --network host \
@@ -240,9 +255,9 @@ sign_images:
         -v "$KEY_DIR/cosign.key:/cosign.key:ro" \
         $COSIGN_IMAGE \
         sign --yes --key /cosign.key --tlog-upload=false --allow-insecure-registry \
-        $REGISTRY/antiarrhythmic-backend:$CI_COMMIT_SHORT_SHA
+        "$BACKEND_DIGEST"
 
-    - echo "Signing frontend image..."
+    - echo "Signing frontend image by digest..."
     - |
       docker run --rm \
         --network host \
@@ -253,7 +268,7 @@ sign_images:
         -v "$KEY_DIR/cosign.key:/cosign.key:ro" \
         $COSIGN_IMAGE \
         sign --yes --key /cosign.key --tlog-upload=false --allow-insecure-registry \
-        $REGISTRY/antiarrhythmic-frontend:$CI_COMMIT_SHORT_SHA
+        "$FRONTEND_DIGEST"
 
     - echo "Verifying backend signature..."
     - |
@@ -265,7 +280,7 @@ sign_images:
         -v "$CI_PROJECT_DIR/cosign.pub:/cosign.pub:ro" \
         $COSIGN_IMAGE \
         verify --key /cosign.pub --insecure-ignore-tlog=true --allow-insecure-registry \
-        $REGISTRY/antiarrhythmic-backend:$CI_COMMIT_SHORT_SHA
+        "$BACKEND_DIGEST"
 
     - echo "Verifying frontend signature..."
     - |
@@ -277,7 +292,7 @@ sign_images:
         -v "$CI_PROJECT_DIR/cosign.pub:/cosign.pub:ro" \
         $COSIGN_IMAGE \
         verify --key /cosign.pub --insecure-ignore-tlog=true --allow-insecure-registry \
-        $REGISTRY/antiarrhythmic-frontend:$CI_COMMIT_SHORT_SHA
+        "$FRONTEND_DIGEST"
 
     - echo "All images signed and verified."
   only:
@@ -290,11 +305,14 @@ deploy:
   stage: deploy
   tags:
     - self-managed-runner
+  needs:
+    - build
+    - sign_images
   script:
     - echo "Logging in to Nexus..."
     - echo "$NEXUS_PASSWORD" | docker login $REGISTRY -u "$NEXUS_USERNAME" --password-stdin
 
-    - echo "Verifying signatures before deploy..."
+    - echo "Re-verifying signatures before deploy..."
     - |
       docker run --rm \
         --network host \
@@ -304,7 +322,7 @@ deploy:
         -v "$CI_PROJECT_DIR/cosign.pub:/cosign.pub:ro" \
         $COSIGN_IMAGE \
         verify --key /cosign.pub --insecure-ignore-tlog=true --allow-insecure-registry \
-        $REGISTRY/antiarrhythmic-backend:$CI_COMMIT_SHORT_SHA
+        "$BACKEND_DIGEST"
     - |
       docker run --rm \
         --network host \
@@ -314,11 +332,11 @@ deploy:
         -v "$CI_PROJECT_DIR/cosign.pub:/cosign.pub:ro" \
         $COSIGN_IMAGE \
         verify --key /cosign.pub --insecure-ignore-tlog=true --allow-insecure-registry \
-        $REGISTRY/antiarrhythmic-frontend:$CI_COMMIT_SHORT_SHA
+        "$FRONTEND_DIGEST"
 
     - echo "Deploying application..."
-    - export BACKEND_IMAGE=$REGISTRY/antiarrhythmic-backend:$CI_COMMIT_SHORT_SHA
-    - export FRONTEND_IMAGE=$REGISTRY/antiarrhythmic-frontend:$CI_COMMIT_SHORT_SHA
+    - export BACKEND_IMAGE="$BACKEND_DIGEST"
+    - export FRONTEND_IMAGE="$FRONTEND_DIGEST"
     - docker compose up -d --no-build
     - docker compose ps
   only:
