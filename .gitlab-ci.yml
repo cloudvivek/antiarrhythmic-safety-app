@@ -51,21 +51,21 @@ trivy_scan:
 # ==========================================
 # STAGE 3: OWASP DEPENDENCY-CHECK
 # ==========================================
+
 owasp_dependency_scan:
   stage: owasp
   tags:
     - self-managed-runner
   script:
-    - echo "Creating OWASP report directory..."
     - mkdir -p "$CI_PROJECT_DIR/owasp-report"
 
     - |
       if [ -z "$NVD_API_KEY" ]; then
-        echo "ERROR: NVD_API_KEY is not configured in GitLab CI/CD Variables."
+        echo "ERROR: NVD_API_KEY is missing."
         exit 1
       fi
 
-    - echo "Running OWASP Dependency-Check..."
+    - echo "Starting OWASP Dependency-Check..."
 
     - |
       docker run --rm \
@@ -75,23 +75,23 @@ owasp_dependency_scan:
         --scan /repo/frontend \
         --scan /repo/backend \
         --format HTML \
-        --format JSON \
         --out /repo/owasp-report \
-        --prettyPrint \
+        --nvdApiKey "$NVD_API_KEY" \
         --log /repo/owasp-report/dependency-check.log \
-        --nvdApiKey "$NVD_API_KEY"
+        --verbose
 
-    - echo "============= OWASP REPORT FILES ============="
-    - ls -lh owasp-report/
+    - echo "OWASP scan execution completed."
 
     - |
       if [ -f owasp-report/dependency-check.log ]; then
-        echo "============= OWASP DEBUG LOG ============="
-        tail -n 100 owasp-report/dependency-check.log
-        echo "=========================================="
+        echo "============= OWASP LOG ============="
+        cat owasp-report/dependency-check.log
+        echo "===================================="
       fi
 
-    - echo "OWASP scan completed."
+    - echo "============= REPORT DIRECTORY ============="
+    - ls -lah owasp-report/
+    - echo "=========================================="
 
   artifacts:
     when: always
