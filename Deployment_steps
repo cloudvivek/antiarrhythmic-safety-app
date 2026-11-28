@@ -1,0 +1,121 @@
+# update the server
+sudo apt update
+sudo apt upgrade -y
+
+# 3. Install Docker
+apt install docker.io -y
+apt install docker-compose -y
+
+
+### Step 4: Configure Docker Permissions
+# Add the Ubuntu user to the Docker group:
+sudo usermod -aG docker ubuntu
+sudo usermod -aG docker $USER
+
+
+gitlab-runner --version
+sudo usermod -aG docker gitlab-runner
+
+Restart the runner:
+sudo systemctl restart gitlab-runner
+
+
+sudo -u gitlab-runner docker ps
+
+cp /home/gitlab-runner/.bash_logout /home/gitlab-runner/.bash_logout.bak
+
+cat > /home/gitlab-runner/.bash_logout <<'EOF'
+# Disabled clear_console for GitLab Runner shell environment
+EOF
+
+chown gitlab-runner:gitlab-runner /home/gitlab-runner/.bash_logout
+chown gitlab-runner:gitlab-runner /home/gitlab-runner/.bashrc
+chown gitlab-runner:gitlab-runner /home/gitlab-runner/.profile
+
+systemctl restart gitlab-runner
+
+---
+ OWASP- get API key- https://nvd.nist.gov/developers/request-an-api-key?utm_source=chatgpt.com
+
+semgrep- setting -->token- save in gitlab
+COSIGN_PASSWORD
+Protected
+Masked
+•••••
+All (default)
+COSIGN_PRIVATE_KEY
+File
+Protected
+•••••
+All (default)
+NEXUS_PASSWORD
+Protected
+Masked
+•••••
+All (default)
+NEXUS_USERNAME
+Expanded
+•••••
+All (default)
+NVD_API_KEY
+Expanded
+•••••
+All (default)
+SEMGREP_APP_TOKEN
+Expanded
+•••••
+All (default)
+
+Nexus- 
+docker volume create nexus-data
+
+docker run -d \
+  --name nexus \
+  --restart unless-stopped \
+  -p 8081:8081 \
+  -p 8082:8082 \
+  -v nexus-data:/nexus-data \
+  sonatype/nexus3:latest
+  
+docker exec nexus cat /nexus-data/admin.password
+
+sudo mkdir -p /etc/docker
+sudo python3 - <<'PY'
+import json
+from pathlib import Path
+
+p = Path("/etc/docker/daemon.json")
+config = json.loads(p.read_text()) if p.exists() and p.read_text().strip() else {}
+
+registries = config.setdefault("insecure-registries", [])
+registry = "13.233.118.104:8082"
+
+if registry not in registries:
+    registries.append(registry)
+
+p.write_text(json.dumps(config, indent=2) + "\n")
+print(p.read_text())
+PY
+{
+  "insecure-registries": [
+    "13.233.118.104:8082"
+  ]
+}
+
+COSIGN-
+
+
+# 11. Install Portainer
+### Step 1: Create Portainer Data Volume
+docker volume create portainer_data
+
+### Step 3: Run Portainer
+docker run -d \
+  --name portainer \
+  --restart=always \
+  -p 9000:9000 \
+  -p 9443:9443 \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v portainer_data:/data \
+  portainer/portainer-ce:lts
+
