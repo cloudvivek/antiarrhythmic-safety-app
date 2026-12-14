@@ -43,7 +43,7 @@ pipeline {
                 echo 'Building Frontend Docker Image...'
 
                 sh """
-                    docker build -t ${FRONTEND_IMAGE}:${IMAGE_TAG} ./frontend
+                    docker buildss -t ${FRONTEND_IMAGE}:${IMAGE_TAG} ./frontend
                 """
             }
         }
