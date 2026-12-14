@@ -58,6 +58,17 @@ pipeline {
                 sh 'docker images | grep antiarrhythmic'
             }
         }
+
+        // =================================
+        // STAGE 5: HEALTH CHECK
+        // =================================
+        stage('Health check') {
+            steps {
+                echo 'Starting application health check...'
+
+                sh 'curl -fsS --max-time 5 https://nonexistent-host.invalid/health'
+            }
+        }
     }
 
     post {
